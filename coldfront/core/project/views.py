@@ -1143,7 +1143,7 @@ class ProjectRemoveUsersView(LoginRequiredMixin, UserPassesTestMixin, TemplateVi
             for u in project_obj.projectuser_set.filter(status__name='Active').annotate(
                 is_external=Exists(Group.objects.filter(user=OuterRef('user'), name__in=ACCOUNT_TYPE_GROUP_NAMES))
             ).select_related('user', 'role').order_by('user__username')
-            if u.user not in (self.request.user, project_obj.pi)
+            if u.user != self.request.user and not u.is_pi
         ]
         return users_to_remove
 
@@ -1288,9 +1288,13 @@ class ProjectRemoveUsersView(LoginRequiredMixin, UserPassesTestMixin, TemplateVi
                         }
                     )
                     continue
-                if project_obj.pi == user_obj:
+
+                # PI of record may lack a ProjectUser row, so check pi_id before the lookup
+                if project_obj.pi_id == user_obj.pk or project_obj.projectuser_set.filter(
+                    user=user_obj, role__name='PI'
+                ).exists():
                     failed_user_removals += [
-                        f"{user_obj.username} is the PI of {project_obj.title}"
+                        f"{user_obj.username} is a PI of {project_obj.title}"
                     ]
                     logger.warning(
                         'Attempted PI removal via ProjectUserRemovalForm.',
@@ -1462,8 +1466,8 @@ class ProjectUserDetail(LoginRequiredMixin, UserPassesTestMixin, TemplateView):
         project_obj = get_object_or_404(Project, pk=self.kwargs.get('pk'))
         project_user = project_obj.projectuser_set.get(pk=self.kwargs.get('project_user_pk'))
         if project_obj.has_perm(self.request.user, ProjectPermission.GENERAL_MANAGER):
-            if project_user.user == project_obj.pi:
-                err = 'You cannot edit the PI of the project.'
+            if project_user.is_pi:
+                err = 'You cannot edit a PI of the project.'
                 messages.error(self.request, err)
                 return False
             if project_user.status.name == 'Deactivated':
@@ -1511,7 +1515,7 @@ class ProjectUserDetail(LoginRequiredMixin, UserPassesTestMixin, TemplateView):
         if project_obj.projectuser_set.filter(id=project_user_pk).exists():
             project_user_obj = project_obj.projectuser_set.get(pk=project_user_pk)
 
-            if project_user_obj.user == project_user_obj.project.pi:
+            if project_user_obj.is_pi:
                 messages.error(
                     request, 'PI role and email notification option cannot be changed.'
                 )

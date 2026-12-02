@@ -529,7 +529,7 @@ Project Detail
                          disabled>
                 {% endif %}
               </td>
-              {% if is_allowed_to_update_permissions and user != project.pi and user.status.name != 'Deactivated' %}
+              {% if is_allowed_to_update_permissions and not user.is_pi and user.status.name != 'Deactivated' %}
                 <td>
                   <a href="{% url 'project-user-detail' project.pk user.id %}">
                     <i class="fas fa-user-edit" aria-hidden="true"></i>

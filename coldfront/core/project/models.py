@@ -223,7 +223,8 @@ class Project(TimeStampedModel):
 
         permissions = [ProjectPermission.USER]
         project_permission_dict = {
-            ProjectPermission.GENERAL_MANAGER: ["General Manager"],
+            # 'PI' lets an additional ProjectUser with the PI role (not project.pi) act as a GM
+            ProjectPermission.GENERAL_MANAGER: ["General Manager", "PI"],
             ProjectPermission.DATA_MANAGER: DATA_MANAGERS,
             ProjectPermission.ACCESS_MANAGER: ACCESS_MANAGERS,
         }
@@ -237,7 +238,9 @@ class Project(TimeStampedModel):
             ):
                 permissions.append(permission)
 
-        if self.pi.id == user.id:
+        if self.pi.id == user.id or self.projectuser_set.filter(
+            user_conditions & models.Q(role__name='PI')
+        ).exists():
             permissions.append(ProjectPermission.PI)
 
         return permissions
@@ -416,6 +419,11 @@ class ProjectUser(TimeStampedModel):
 
     def __str__(self):
         return f'{self.user.first_name} {self.user.last_name} ({self.user.username})'
+
+    @property
+    def is_pi(self):
+        """True for the project's PI of record and for any other ProjectUser with the PI role."""
+        return self.user_id == self.project.pi_id or self.role.name == 'PI'
 
     class Meta:
         unique_together = ('user', 'project')

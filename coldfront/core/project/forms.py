@@ -10,6 +10,7 @@ from django.utils.safestring import mark_safe
 from coldfront.core.project.models import (
     Project,
     ProjectAttribute,
+    ProjectPermission,
     ProjectReview,
     ProjectUser,
     ProjectUserRoleChoice,
@@ -136,7 +137,7 @@ class ProjectUserUpdateForm(forms.Form):
         super().__init__(*args, **kwargs)
         project_obj = get_object_or_404(Project, pk=project_pk)
         roles = ProjectUserRoleChoice.objects.exclude(name='PI')
-        if not project_obj.pi == request_user and not request_user.is_superuser:
+        if not project_obj.has_perm(request_user, ProjectPermission.PI):
             self.fields['role'].queryset = roles.exclude(name='General Manager')
 
         preset = self.initial.get('account_type') or {}
