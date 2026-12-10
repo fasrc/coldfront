@@ -4,7 +4,9 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase, APIRequestFactory
 
-from coldfront.core.test_helpers.factories import setup_models, AllocationFactory
+from coldfront.core.test_helpers.factories import (
+    setup_models, AllocationFactory, ProjectUserFactory, ProjectUserRoleChoiceFactory, UserFactory,
+)
 from coldfront.core.test_helpers.fasrc_factories import setup_departments, UserAffiliationFactory
 from coldfront.core.test_helpers.utils import require_plugin
 from coldfront.core.allocation.models import Allocation
@@ -214,6 +216,22 @@ class ColdfrontAPIProjectApprovers(APITestCase):
 
         am_entry = results_by_username[self.proj_accessmanager.username]
         self.assertEqual(am_entry['role'], 'Access Manager')
+
+    def test_returns_second_pi_once_each(self):
+        """A PI-role ProjectUser who is not project.pi is listed as PI; the PI of record isn't duplicated"""
+        second_pi = UserFactory(username='second_pi')
+        ProjectUserFactory(
+            project=self.project, user=second_pi, role=ProjectUserRoleChoiceFactory(name='PI')
+        )
+        self.client.force_login(self.admin_user)
+        response = self.client.get('/api/project-approvers/?project=poisson_lab', format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        usernames = [entry['username'] for entry in response.data]
+        self.assertEqual(usernames.count(self.pi_user.username), 1)
+        self.assertEqual(usernames.count(second_pi.username), 1)
+        roles = {entry['username']: entry['role'] for entry in response.data}
+        self.assertEqual(roles[second_pi.username], 'PI')
 
     def test_missing_project_param(self):
         """A request with no 'project' query param returns 400"""

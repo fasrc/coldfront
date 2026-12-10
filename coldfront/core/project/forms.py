@@ -2,6 +2,7 @@ import datetime
 import re
 
 from django import forms
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -306,14 +307,19 @@ class ProjectOffboardingSelectForm(forms.Form):
     project = forms.ModelChoiceField(queryset=Project.objects.none(), empty_label=None)
 
     def __init__(self, request_user, *args, **kwargs):
-        """Offer New/Active projects: the requesting user's own, or every one for a superuser."""
+        """Offer New/Active projects the requesting user is a PI of, or every one for a superuser."""
         super().__init__(*args, **kwargs)
         projects = Project.objects.filter(status__name__in=['New', 'Active'])
         if request_user.is_superuser:
             projects = projects.select_related('pi')
             self.fields['project'].label_from_instance = lambda p: f'{p.title} (PI: {p.pi.username})'
         else:
-            projects = projects.filter(pi=request_user)
+            # PI of record, or an Active ProjectUser with the PI role
+            # (matches Project.user_permissions granting ProjectPermission.PI)
+            pi_role_project_ids = ProjectUser.objects.filter(
+                user=request_user, role__name='PI', status__name='Active'
+            ).values('project_id')
+            projects = projects.filter(Q(pi=request_user) | Q(pk__in=pi_role_project_ids))
         self.fields['project'].queryset = projects.order_by('title')
 
 

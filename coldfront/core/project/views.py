@@ -240,9 +240,10 @@ class ProjectDetailView(LoginRequiredMixin, UserPassesTestMixin, DetailView):
         context['is_allowed_to_update_permissions'] = self.object.has_perm(
             self.request.user, ProjectPermission.GENERAL_MANAGER
         )
-        # Same rule as ProjectOffboardingView.test_func: admins, or this project's PI.
+        # Same rule as ProjectOffboardingView.test_func: admins, or a PI of this project.
         context['is_allowed_to_request_decommission'] = self.request.user.is_superuser or (
-            self.request.user.userprofile.is_pi and self.object.pi_id == self.request.user.pk
+            self.request.user.userprofile.is_pi
+            and self.object.has_perm(self.request.user, ProjectPermission.PI)
         )
 
         attributes = self.object.projectattribute_set.all().order_by('proj_attr_type__name')
@@ -1924,10 +1925,10 @@ class ProjectOffboardingView(LoginRequiredMixin, UserPassesTestMixin, FormView):
             return False
 
         project_obj = get_object_or_404(Project, pk=self.kwargs.get('pk'))
-        if project_obj.pi_id == self.request.user.pk:
+        if project_obj.has_perm(self.request.user, ProjectPermission.PI):
             return True
 
-        err = 'You can only offboard projects you are the PI of.'
+        err = 'You can only offboard projects you are a PI of.'
         messages.error(self.request, err)
         return False
 
