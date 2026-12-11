@@ -5,10 +5,14 @@ from django.test import TestCase
 
 from coldfront.core.test_helpers.factories import (
     FieldOfScienceFactory,
+    ProjectFactory,
     ProjectStatusChoiceFactory,
+    ProjectUserFactory,
+    ProjectUserRoleChoiceFactory,
+    ProjectUserStatusChoiceFactory,
     UserFactory,
 )
-from coldfront.core.project.models import Project
+from coldfront.core.project.models import Project, ProjectPermission
 
 logging.disable(logging.CRITICAL)
 
@@ -145,3 +149,58 @@ class TestProject(TestCase):
         with self.assertRaises(Project.DoesNotExist):
             Project.objects.get(pk=project_obj.pk)
         self.assertEqual(0, len(Project.objects.all()))
+
+
+class TestProjectUserPermissionsSecondPI(TestCase):
+    """A ProjectUser with the PI role who is not project.pi gets the same project permissions."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.project = ProjectFactory()
+        cls.pi_role = ProjectUserRoleChoiceFactory(name='PI')
+        cls.second_pi = UserFactory(username='second_pi')
+        cls.second_pi_projuser = ProjectUserFactory(
+            project=cls.project, user=cls.second_pi, role=cls.pi_role
+        )
+        cls.plain_user = UserFactory(username='plain_user')
+        ProjectUserFactory(project=cls.project, user=cls.plain_user)
+
+    def test_user_permissions_second_pi_active_has_all_permissions(self):
+        self.assertCountEqual(
+            self.project.user_permissions(self.second_pi), list(ProjectPermission)
+        )
+
+    def test_user_permissions_project_pi_has_all_permissions(self):
+        self.assertCountEqual(
+            self.project.user_permissions(self.project.pi), list(ProjectPermission)
+        )
+
+    def test_user_permissions_general_manager_lacks_pi_permission(self):
+        gm = UserFactory(username='gm_user')
+        ProjectUserFactory(
+            project=self.project, user=gm,
+            role=ProjectUserRoleChoiceFactory(name='General Manager'),
+        )
+        perms = self.project.user_permissions(gm)
+        self.assertIn(ProjectPermission.GENERAL_MANAGER, perms)
+        self.assertNotIn(ProjectPermission.PI, perms)
+
+    def test_user_permissions_plain_user_only_user_permission(self):
+        self.assertEqual(
+            self.project.user_permissions(self.plain_user), [ProjectPermission.USER]
+        )
+
+    def test_user_permissions_second_pi_deactivated_has_no_permissions(self):
+        self.second_pi_projuser.status = ProjectUserStatusChoiceFactory(name='Deactivated')
+        self.second_pi_projuser.save()
+        self.assertEqual(self.project.user_permissions(self.second_pi), [])
+
+    def test_is_pi_true_for_project_pi_and_second_pi_only(self):
+        pi_projuser = ProjectUserFactory(
+            project=self.project, user=self.project.pi,
+            role=ProjectUserRoleChoiceFactory(name='User'),
+        )
+        plain_projuser = self.project.projectuser_set.get(user=self.plain_user)
+        self.assertTrue(pi_projuser.is_pi)
+        self.assertTrue(self.second_pi_projuser.is_pi)
+        self.assertFalse(plain_projuser.is_pi)

@@ -2,11 +2,15 @@ import logging
 
 from django.test import TestCase
 
-from coldfront.core.project.forms import ProjectAddUsersToAllocationForm
+from coldfront.core.project.forms import ProjectAddUsersToAllocationForm, ProjectUserUpdateForm
 from coldfront.core.test_helpers.factories import (
     setup_models,
     AllocationFactory,
+    ProjectFactory,
+    ProjectUserFactory,
+    ProjectUserRoleChoiceFactory,
     ResourceFactory,
+    UserFactory,
 )
 
 logging.disable(logging.CRITICAL)
@@ -52,3 +56,43 @@ class ProjectAddUsersToAllocationFormTest(TestCase):
         labels = [label for _, label in self.get_choices()][1:]
         self.assertEqual(len(labels), 3)
         self.assertEqual(labels, sorted(labels, key=str.lower))
+
+
+class ProjectUserUpdateFormRoleChoicesTest(TestCase):
+    """Who is offered the General Manager role in ProjectUserUpdateForm"""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.project = ProjectFactory()
+        for name in ['User', 'Access Manager', 'Storage Manager', 'General Manager']:
+            ProjectUserRoleChoiceFactory(name=name)
+        cls.second_pi = UserFactory(username='second_pi')
+        ProjectUserFactory(
+            project=cls.project, user=cls.second_pi,
+            role=ProjectUserRoleChoiceFactory(name='PI'),
+        )
+        cls.gm = UserFactory(username='gm_user')
+        ProjectUserFactory(
+            project=cls.project, user=cls.gm,
+            role=ProjectUserRoleChoiceFactory(name='General Manager'),
+        )
+        cls.superuser = UserFactory(username='admin_user', is_superuser=True)
+
+    def role_names(self, request_user):
+        form = ProjectUserUpdateForm(request_user, self.project.pk)
+        return set(form.fields['role'].queryset.values_list('name', flat=True))
+
+    def test_role_choices_project_pi_includes_general_manager(self):
+        self.assertIn('General Manager', self.role_names(self.project.pi))
+
+    def test_role_choices_second_pi_includes_general_manager(self):
+        self.assertIn('General Manager', self.role_names(self.second_pi))
+
+    def test_role_choices_superuser_includes_general_manager(self):
+        self.assertIn('General Manager', self.role_names(self.superuser))
+
+    def test_role_choices_general_manager_excludes_general_manager(self):
+        self.assertNotIn('General Manager', self.role_names(self.gm))
+
+    def test_role_choices_never_include_pi(self):
+        self.assertNotIn('PI', self.role_names(self.second_pi))

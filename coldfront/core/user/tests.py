@@ -8,6 +8,9 @@ from django.utils import timezone
 from coldfront.core.test_helpers.factories import (
     ProjectFactory,
     ProjectStatusChoiceFactory,
+    ProjectUserFactory,
+    ProjectUserRoleChoiceFactory,
+    ProjectUserStatusChoiceFactory,
     UserFactory,
 )
 
@@ -160,3 +163,34 @@ class TestSyncUserProfileIsPi(TestCase):
 
         self.assertEqual(sync_userprofile_is_pi(), (0, 0))
         self.assert_is_pi(pi, True)
+
+    def test_sync_userprofile_is_pi_includes_pi_role_projectusers(self):
+        """Active PI-role ProjectUsers on New/Active projects count as PIs; others don't."""
+        pi_role = ProjectUserRoleChoiceFactory(name='PI')
+        active = ProjectUserStatusChoiceFactory(name='Active')
+        active_project = ProjectFactory(status=ProjectStatusChoiceFactory(name='Active'))
+        archived_project = ProjectFactory(status=ProjectStatusChoiceFactory(name='Archived'))
+
+        second_pi = self.make_user('second_pi', is_pi=False)
+        deactivated_second_pi = self.make_user('deactivated_second_pi', is_pi=True)
+        archived_second_pi = self.make_user('archived_second_pi', is_pi=True)
+        manager = self.make_user('manager', is_pi=False)
+
+        ProjectUserFactory(project=active_project, user=second_pi, role=pi_role, status=active)
+        ProjectUserFactory(
+            project=active_project, user=deactivated_second_pi, role=pi_role,
+            status=ProjectUserStatusChoiceFactory(name='Deactivated'),
+        )
+        ProjectUserFactory(project=archived_project, user=archived_second_pi, role=pi_role, status=active)
+        ProjectUserFactory(
+            project=active_project, user=manager,
+            role=ProjectUserRoleChoiceFactory(name='General Manager'), status=active,
+        )
+
+        sync_userprofile_is_pi()
+
+        self.assert_is_pi(second_pi, True)
+        self.assert_is_pi(deactivated_second_pi, False)
+        self.assert_is_pi(archived_second_pi, False)
+        self.assert_is_pi(manager, False)
+        self.assert_is_pi(active_project.pi, True)

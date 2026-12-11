@@ -374,6 +374,66 @@ class ProjectRemoveUsersViewTest(ProjectViewTestBase):
         users_to_remove = context['formset'].initial
         self.assertNotIn(self.pi_user.username, [u['username'] for u in users_to_remove])
 
+    def add_second_pi(self):
+        second_pi = UserFactory(username='second_pi')
+        return ProjectUserFactory(
+            project=self.project, user=second_pi,
+            role=ProjectUserRoleChoice.objects.get(name='PI'),
+            status=ProjectUserStatusChoice.objects.get(name='Active'),
+        )
+
+    @patch('coldfront.core.project.views.project_filter_users_to_remove.send')
+    def test_second_pi_not_offered_for_removal(self, mock_filter_users_to_remove):
+        """A ProjectUser with the PI role is left out of the removal list like the PI of record"""
+        mock_filter_users_to_remove.side_effect = lambda sender, users_to_remove, project: [
+            (None, users_to_remove)
+        ]
+        second_pi_projuser = self.add_second_pi()
+        self.client.force_login(self.proj_generalmanager)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        usernames = [u['username'] for u in response.context['formset'].initial]
+        self.assertNotIn(second_pi_projuser.user.username, usernames)
+        self.assertNotIn(self.pi_user.username, usernames)
+        self.assertIn(self.project_user.username, usernames)
+
+    @patch('coldfront.core.project.views.project_preremove_projectuser.send')
+    @patch('coldfront.core.project.views.project_filter_users_to_remove.send')
+    def test_second_pi_removal_post_rejected(
+        self, mock_filter_users_to_remove, mock_project_preremove
+    ):
+        """A crafted POST selecting a second PI leaves them Active and never reaches AD removal"""
+        second_pi_projuser = self.add_second_pi()
+        second_pi = second_pi_projuser.user
+        mock_filter_users_to_remove.return_value = [(
+            None,
+            [{
+                'username': second_pi.username,
+                'first_name': second_pi.first_name,
+                'last_name': second_pi.last_name,
+                'email': second_pi.email,
+                'role': 'PI',
+                'primary_group': False,
+            }]
+        )]
+        post_data = {
+            'userform-TOTAL_FORMS': '1',
+            'userform-INITIAL_FORMS': '1',
+            'userform-MIN_NUM_FORMS': '0',
+            'userform-MAX_NUM_FORMS': '1',
+            'userform-0-selected': 'on',
+            'userform-0-username': second_pi.username,
+            'userform-0-first_name': second_pi.first_name,
+            'userform-0-last_name': second_pi.last_name,
+            'userform-0-email': second_pi.email,
+            'userform-0-role': 'PI',
+        }
+        self.client.force_login(self.proj_generalmanager)
+        self.client.post(self.url, data=post_data, follow=True)
+        second_pi_projuser.refresh_from_db()
+        self.assertEqual(second_pi_projuser.status.name, 'Active')
+        mock_project_preremove.assert_not_called()
+
     @patch('coldfront.core.project.views.project_filter_users_to_remove.send')
     def test_is_external_column_flags_external_users(self, mock_filter_users_to_remove):
         """The Is External column follows Is Primary and is checked only for external users"""
@@ -1230,6 +1290,65 @@ class ProjectUserDetailViewTest(ProjectViewTestBase):
         self.assertNotIn('General Manager', role_names)
         self.assertIn('Access Manager', role_names)
         self.assertIn('Storage Manager', role_names)
+
+
+class ProjectUserDetailSecondPITest(ProjectViewTestBase):
+    """A ProjectUser with the PI role who is not project.pi is locked like the PI of record,
+    and can edit other project users with PI-level role choices."""
+
+    def setUp(self):
+        self.second_pi = UserFactory(username='second_pi')
+        self.second_pi_projuser = ProjectUserFactory(
+            project=self.project, user=self.second_pi,
+            role=ProjectUserRoleChoice.objects.get(name='PI'),
+            status=ProjectUserStatusChoice.objects.get(name='Active'),
+        )
+        self.second_pi_url = reverse(
+            'project-user-detail',
+            kwargs={'pk': self.project.pk, 'project_user_pk': self.second_pi_projuser.pk},
+        )
+        self.npu_url = reverse(
+            'project-user-detail',
+            kwargs={'pk': self.project.pk, 'project_user_pk': self.npu.pk},
+        )
+
+    def test_second_pi_detail_general_manager_cannot_access(self):
+        utils.test_user_cannot_access(self, self.proj_generalmanager, self.second_pi_url)
+
+    def test_second_pi_detail_project_pi_cannot_access(self):
+        utils.test_user_cannot_access(self, self.pi_user, self.second_pi_url)
+
+    def test_second_pi_detail_general_manager_post_leaves_role_unchanged(self):
+        self.client.force_login(self.proj_generalmanager)
+        user_role = ProjectUserRoleChoice.objects.get(name='User')
+        self.client.post(self.second_pi_url, data={'role': user_role.pk})
+        self.second_pi_projuser.refresh_from_db()
+        self.assertEqual(self.second_pi_projuser.role.name, 'PI')
+
+    def test_second_pi_can_edit_other_user_and_offered_general_manager(self):
+        self.client.force_login(self.second_pi)
+        response = self.client.get(self.npu_url)
+        self.assertEqual(response.status_code, 200)
+        role_names = [
+            role.name for role in
+            response.context['project_user_update_form'].fields['role'].choices.queryset
+        ]
+        self.assertIn('General Manager', role_names)
+        self.assertNotIn('PI', role_names)
+
+    def test_project_detail_hides_edit_link_for_both_pis(self):
+        self.client.force_login(self.proj_generalmanager)
+        response = self.client.get(reverse('project-detail', kwargs={'pk': self.project.pk}))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertNotIn(self.second_pi_url, content)
+        pi_projuser = self.project.projectuser_set.get(user=self.pi_user)
+        self.assertNotIn(
+            reverse('project-user-detail',
+                    kwargs={'pk': self.project.pk, 'project_user_pk': pi_projuser.pk}),
+            content,
+        )
+        self.assertIn(self.npu_url, content)
 
 
 class ProjectUserDetailExpirationTest(ProjectViewTestBase):

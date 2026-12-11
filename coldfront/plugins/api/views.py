@@ -483,8 +483,8 @@ class ProjectViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class ProjectApproversViewSet(viewsets.ViewSet):
-    '''Staff and superuser-only view returning the PI, General Managers, and
-    Access Managers for a project.
+    '''Staff and superuser-only view returning the PI of record, any other PI-role
+    users, General Managers, and Access Managers for a project.
 
     Query parameters:
     - project (required): exact project title
@@ -504,10 +504,11 @@ class ProjectApproversViewSet(viewsets.ViewSet):
         if project.pi:
             approvers.append({'user': project.pi, 'role': 'PI'})
 
+        # 'PI' adds any other Active ProjectUser with the PI role; the PI of record is already listed
         managers = project.projectuser_set.filter(
-            role__name__in=['General Manager', 'Access Manager'],
+            role__name__in=['PI', 'General Manager', 'Access Manager'],
             status__name='Active',
-        ).select_related('user', 'role')
+        ).exclude(user_id=project.pi_id).select_related('user', 'role')
         approvers.extend({'user': pu.user, 'role': pu.role.name} for pu in managers)
 
         serializer = serializers.ApproverSerializer(approvers, many=True)

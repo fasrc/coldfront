@@ -7,7 +7,7 @@ from django.template.loader import render_to_string
 from django.test import TestCase
 from django.urls import reverse
 
-from coldfront.core.project.models import ProjectStatusChoice
+from coldfront.core.project.models import ProjectStatusChoice, ProjectUserRoleChoice, ProjectUserStatusChoice
 from coldfront.core.project.forms import ProjectOffboardingForm, offboarding_date_limit
 from coldfront.core.test_helpers.factories import (
     AllocationFactory, ResourceFactory, ResourceTypeFactory, ProjectFactory, ProjectUserFactory, UserFactory, setup_models,
@@ -131,6 +131,41 @@ class OffboardingTests(TestCase):
                     self.assertContains(resp, 'id="request-decommission"')
                 else:
                     self.assertNotContains(resp, 'id="request-decommission"')
+
+    def make_second_pi(self):
+        """An Active PI-role ProjectUser who is not project.pi; is_pi set as the daily sync would."""
+        second_pi = UserFactory(username='second_pi_off')
+        second_pi.userprofile.is_pi = True
+        second_pi.userprofile.save()
+        ProjectUserFactory(
+            user=second_pi, project=self.project,
+            role=ProjectUserRoleChoice.objects.get_or_create(name='PI')[0],
+        )
+        return second_pi
+
+    def test_second_pi_select_lists_project(self):
+        other_project = ProjectFactory(pi=self.other, title='other_lab')
+        self.client.force_login(self.make_second_pi())
+        projects = self.client.get(reverse('project-offboarding-select')).context['form'].fields['project'].queryset
+        self.assertIn(self.project, projects)
+        self.assertNotIn(other_project, projects)
+
+    def test_second_pi_can_open_form_and_sees_detail_button(self):
+        second_pi = self.make_second_pi()
+        self.client.force_login(second_pi)
+        self.assertEqual(self.client.get(self.form_url()).status_code, 200)
+        resp = self.client.get(reverse('project-detail', kwargs={'pk': self.project.pk}))
+        self.assertContains(resp, 'id="request-decommission"')
+
+    def test_deactivated_second_pi_cannot_offboard(self):
+        second_pi = self.make_second_pi()
+        projuser = self.project.projectuser_set.get(user=second_pi)
+        projuser.status = ProjectUserStatusChoice.objects.get(name='Deactivated')
+        projuser.save()
+        self.client.force_login(second_pi)
+        self.assertNotEqual(self.client.get(self.form_url()).status_code, 200)
+        projects = self.client.get(reverse('project-offboarding-select')).context['form'].fields['project'].queryset
+        self.assertNotIn(self.project, projects)
 
     @enable_email
     def test_submit_sends_email_and_redirects(self):
