@@ -362,10 +362,12 @@ def create_isilon_allocation_quota(
 
     option_exceptions = {}
     ### set up snapshots for the created quota ###
+    # remove non-alphanumeric characters from the resource name for the snapshot schedule name
+    resource_name = ''.join(c for c in resource.name if c.isalnum())
     snapshot_schedule = isilon_api.SnapshotScheduleCreateParams(
-        name=lab_name,
+        name=f"{lab_name}_{resource_name}",
         path=f'/{path}',
-        pattern=f"{lab_name}_daily_%Y-%m-%d-_%H-%M",
+        pattern=f"{lab_name}_{resource_name}_daily_%Y-%m-%d-_%H-%M",
         schedule="Every 1 days",
         duration=7*24*60*60,
     )
