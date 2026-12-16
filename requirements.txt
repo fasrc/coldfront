@@ -73,6 +73,7 @@ git+https://github.com/theam/coldfront_notifications.git
 vastpy
 django-prometheus
 gunicorn
+whitenoise
 # the following packages are dependencies. Versions are listed to cut down on build time and may be updated as needed
 cryptography==45.0.7
 pydantic==2.9.2
